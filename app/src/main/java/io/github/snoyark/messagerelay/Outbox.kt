@@ -54,9 +54,9 @@ object Outbox {
     @Volatile private var db: Db? = null
     private fun db(context: Context) = db ?: synchronized(this) { db ?: Db(context.applicationContext).also { db = it } }
 
-    // Queues new messages and tries to send them.
-    fun add(context: Context, messages: List<Outgoing>) {
-        if (messages.isEmpty()) return
+    // Queues new messages, and then a chat being read, and tries to send them.
+    fun add(context: Context, messages: List<Outgoing>, read: Read? = null) {
+        if (messages.isEmpty() && read == null) return
         val app = context.applicationContext
         run(app) {
             val w = db(app).writableDatabase
@@ -64,10 +64,13 @@ object Outbox {
             w.beginTransaction()
             try {
                 w.delete("seen", "at < ?", arrayOf((now - KEEP_SEEN_MS).toString()))
+                fun queue(id: String, body: JSONObject) {
+                    val seen = ContentValues().apply { put("id", id); put("at", now) }
+                    if (w.insertWithOnConflict("seen", null, seen, SQLiteDatabase.CONFLICT_IGNORE) == -1L) return
+                    w.insert("outbox", null, ContentValues().apply { put("body", body.toString()); put("created", now) })
+                }
                 for (m in messages) {
-                    val seen = ContentValues().apply { put("id", m.id); put("at", now) }
-                    if (w.insertWithOnConflict("seen", null, seen, SQLiteDatabase.CONFLICT_IGNORE) == -1L) continue
-                    val body = JSONObject().apply {
+                    queue(m.id, JSONObject().apply {
                         put("version", PROTOCOL_VERSION)
                         put("app", m.app)
                         put("package", m.packageName)
@@ -75,8 +78,17 @@ object Outbox {
                         put("sender", m.sender)
                         put("text", m.text)
                         if (m.sentAt != null) put("sentAt", m.sentAt)
-                    }
-                    w.insert("outbox", null, ContentValues().apply { put("body", body.toString()); put("created", now) })
+                    })
+                }
+                if (read != null) {
+                    queue(read.id, JSONObject().apply {
+                        put("version", PROTOCOL_VERSION)
+                        put("event", "read")
+                        put("app", read.app)
+                        put("package", read.packageName)
+                        put("title", read.title)
+                        put("until", read.until)
+                    })
                 }
                 w.setTransactionSuccessful()
             } finally {

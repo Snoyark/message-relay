@@ -5,6 +5,7 @@ An Android app that copies the messages your phone shows notifications for (text
 - Reads notifications only from the apps you switch on, and ignores the rest.
 - For chat apps, sends each message separately with its sender, so group chats keep who wrote what. Your own messages are left out.
 - Messages wait on the phone while the server can't be reached, and are sent once it can (for up to 30 days).
+- Tells the server when you've read or replied to a chat, so it can stop showing it as new.
 - Only incoming messages that show a notification are seen: not your replies, muted chats, or history from before you set it up.
 - No libraries, analytics, ads or accounts. The app's only network traffic is to your webhook.
 

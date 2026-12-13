@@ -19,6 +19,8 @@ data class Snapshot(
     val selfName: String?,
     val isGroupSummary: Boolean,
     val isOngoing: Boolean,
+    // When the notification was last posted or updated, in milliseconds since 1970.
+    val postedAt: Long = 0,
 )
 
 // One message, as described in PROTOCOL.md. sentAt is null when the time isn't the message's own,
@@ -33,6 +35,17 @@ data class Outgoing(
 ) {
     // Identifies the message, so one still shown in an updated notification isn't sent twice.
     val id: String get() = listOf(app, title, sender, text, sentAt ?: "").joinToString("\u0000")
+}
+
+// A chat the person has dealt with, up to a time: they replied to it, or opened it (on the phone or
+// another device, which clears its notification). Sent as a "read" event; see PROTOCOL.md.
+data class Read(
+    val app: String,
+    val packageName: String,
+    val title: String,
+    val until: Long,
+) {
+    val id: String get() = listOf("read", app, title, until).joinToString("\u0000")
 }
 
 // Summaries like "3 new messages" stand for messages, rather than being one.
@@ -61,6 +74,38 @@ fun extract(n: Snapshot): List<Outgoing> {
     val text = n.text.clean()
     if (text.isEmpty() || SUMMARY.matches(text)) return emptyList()
     return listOf(Outgoing(n.app, n.packageName, n.title.clean(), "", text, null))
+}
+
+// The phone's owner wrote it: chat apps leave their sender out, or give the owner's own name.
+private fun Snapshot.isSelf(m: Incoming): Boolean = m.sender.clean().let { it.isEmpty() || it == selfName.clean() }
+
+// The chat's name, as extract() gives it to its messages.
+private fun chatTitle(n: Snapshot): String {
+    val conversation = n.conversationTitle.clean()
+    if (conversation.isNotEmpty()) return conversation
+    if (n.messages.isEmpty()) return n.title.clean()
+    val other = n.messages.lastOrNull { !n.isSelf(it) }?.sender.clean()
+    return if (n.isGroup) n.title.clean().ifEmpty { other } else other.ifEmpty { n.title.clean() }
+}
+
+// Replying from a notification adds the reply to it, so a chat whose newest message is the owner's
+// has been answered up to then.
+fun repliedTo(n: Snapshot): Read? {
+    if (n.isGroupSummary || n.isOngoing) return null
+    val last = n.messages.lastOrNull() ?: return null
+    if (!n.isSelf(last) || last.time <= 0) return null
+    val title = chatTitle(n).ifEmpty { return null }
+    return Read(n.app, n.packageName, title, last.time)
+}
+
+// A notification that was tapped, or that its app cleared because the chat was opened: the
+// messages it showed have been seen. (One the person swiped away hasn't been, so isn't passed here.)
+fun openedFrom(n: Snapshot): Read? {
+    if (n.isGroupSummary || n.isOngoing) return null
+    val title = chatTitle(n).ifEmpty { return null }
+    val until = n.messages.maxOfOrNull { it.time }?.takeIf { it > 0 } ?: n.postedAt
+    if (until <= 0) return null
+    return Read(n.app, n.packageName, title, until)
 }
 
 // The webhook address as typed, with https:// added if no scheme was given.

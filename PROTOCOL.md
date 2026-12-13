@@ -36,6 +36,36 @@ Content-Type: application/json; charset=utf-8
 
 Servers should ignore fields they don't recognise.
 
+## Chats the person has read
+
+Message Relay also says when the person has dealt with a chat, so a server can stop showing its messages as new. It's sent the same way as a message, with an `event` field:
+
+```json
+{
+  "version": 1,
+  "event": "read",
+  "app": "Discord",
+  "package": "com.discord",
+  "title": "Night Owls",
+  "until": 1795381260000
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `event` | `"read"`. Requests without `event` are messages. |
+| `app`, `package`, `title` | The chat, named as in its messages. |
+| `until` | Messages in the chat sent up to this time (milliseconds since 1970 UTC, the phone's clock) have been seen. |
+
+It's sent when:
+
+- the person replies from the notification (the reply is added to it, so the chat has been answered up to the reply), or
+- the person taps the notification, or the app removes it because the chat was opened, on the phone or on another device.
+
+A notification the person swipes away doesn't count as read.
+
+Messages a server stored without a `sentAt` were stamped when they arrived, which can be a little after `until`; allowing a minute or two covers that. Servers that don't support `read` events can return any 4xx, and Message Relay drops the event. Servers should accept and ignore events they don't recognise, since later versions may add more.
+
 ## Responses
 
 | Status | What Message Relay does |
@@ -76,4 +106,4 @@ Both values must be URL-encoded. The app saves them and checks the connection.
 
 ## What isn't sent
 
-Only notifications from apps the person switched on are read. The person's own messages, group summaries ("3 new messages"), and ongoing notifications such as calls aren't sent.
+Only notifications from apps the person switched on are read. The person's own messages (other than as a `read` event), group summaries ("3 new messages"), and ongoing notifications such as calls aren't sent.

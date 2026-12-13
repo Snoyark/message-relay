@@ -14,14 +14,26 @@ class RelayService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName !in Prefs(this).apps) return
         // An app's unusual notification mustn't crash the listener, or Android stops sending any.
-        val messages = try {
-            extract(snapshot(sbn))
+        val snapshot = read(sbn) ?: return
+        Outbox.add(this, extract(snapshot), repliedTo(snapshot))
+    }
+
+    // Tapped, or cleared by its app because the chat was opened (here or on another device).
+    // Swiped away by the person isn't counted: they may mean to come back to it.
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
+        if (reason != REASON_CLICK && reason != REASON_APP_CANCEL && reason != REASON_APP_CANCEL_ALL) return
+        if (sbn.packageName !in Prefs(this).apps) return
+        val snapshot = read(sbn) ?: return
+        Outbox.add(this, emptyList(), openedFrom(snapshot))
+    }
+
+    private fun read(sbn: StatusBarNotification): Snapshot? =
+        try {
+            snapshot(sbn)
         } catch (e: Exception) {
             Prefs(this).lastError = "Couldn't read a notification from ${sbn.packageName} (${e.javaClass.simpleName})."
-            return
+            null
         }
-        Outbox.add(this, messages)
-    }
 
     private fun snapshot(sbn: StatusBarNotification): Snapshot {
         val n = sbn.notification
@@ -38,6 +50,7 @@ class RelayService : NotificationListenerService() {
                 ?: extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString(),
             isGroupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
             isOngoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+            postedAt = sbn.postTime,
         )
     }
 
