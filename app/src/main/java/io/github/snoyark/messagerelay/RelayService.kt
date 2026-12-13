@@ -13,7 +13,14 @@ import android.service.notification.StatusBarNotification
 class RelayService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName !in Prefs(this).apps) return
-        Outbox.add(this, extract(snapshot(sbn)))
+        // An app's unusual notification mustn't crash the listener, or Android stops sending any.
+        val messages = try {
+            extract(snapshot(sbn))
+        } catch (e: Exception) {
+            Prefs(this).lastError = "Couldn't read a notification from ${sbn.packageName} (${e.javaClass.simpleName})."
+            return
+        }
+        Outbox.add(this, messages)
     }
 
     private fun snapshot(sbn: StatusBarNotification): Snapshot {

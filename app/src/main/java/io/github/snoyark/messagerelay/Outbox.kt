@@ -27,6 +27,20 @@ object Outbox {
     // One thread does all sending, in order.
     private val worker = Executors.newSingleThreadExecutor()
 
+    // Runs work on the sending thread. An unexpected error is shown in the app instead of crashing it,
+    // since a crash would stop Android from passing on notifications.
+    private fun run(context: Context, work: () -> Unit) {
+        val app = context.applicationContext
+        worker.execute {
+            try {
+                work()
+            } catch (e: Exception) {
+                Prefs(app).lastError = "Something went wrong (${e.javaClass.simpleName}: ${e.message}). Will retry."
+                try { scheduleRetry(app) } catch (_: Exception) {}
+            }
+        }
+    }
+
     private class Db(context: Context) : SQLiteOpenHelper(context, "outbox.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE outbox (id INTEGER PRIMARY KEY, body TEXT NOT NULL, created INTEGER NOT NULL)")
@@ -44,7 +58,7 @@ object Outbox {
     fun add(context: Context, messages: List<Outgoing>) {
         if (messages.isEmpty()) return
         val app = context.applicationContext
-        worker.execute {
+        run(app) {
             val w = db(app).writableDatabase
             val now = System.currentTimeMillis()
             w.beginTransaction()
@@ -75,7 +89,14 @@ object Outbox {
     // Sends from any thread; used by the retry job and the Send now button.
     fun flush(context: Context, done: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
-        worker.execute { done(sendAll(app)) }
+        run(app) {
+            var allSent = false
+            try {
+                allSent = sendAll(app)
+            } finally {
+                done(allSent)
+            }
+        }
     }
 
     fun waiting(context: Context): Int {
